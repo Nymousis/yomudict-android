@@ -22,3 +22,8 @@
 
 > **Примечание про WARODAI:** лицензия `CC BY-NC-ND 3.0` запрещает публикацию модифицированных (производных) версий словаря, поэтому готовый сконвертированный `.zip`-архив WARODAI для Yomitan в релизах не выкладывается. Вместо этого в релизе доступен оригинальный `warodai.txt`, который `YomiDict` импортирует напрямую на устройстве (а для десктопного Yomitan его можно сконвертировать локально скриптом `tools/warodai2yomitan.py`).
 
+
+## Android and KOReader
+
+- [Build and publish the Android app and Ydict](PUBLISHING.md)
+- [Install the KOReader selection-menu plugin](integrations/koreader/README.md)

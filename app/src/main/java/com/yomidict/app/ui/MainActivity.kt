@@ -9,7 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +39,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -80,6 +80,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -93,16 +94,29 @@ import com.yomidict.app.importer.DownloadableDict
 import com.yomidict.app.render.HtmlRenderer
 
 class MainActivity : ComponentActivity() {
+    companion object { const val OPEN_ANKI_SETTINGS = "open_anki_settings" }
+
+    private var ankiSettingsRequest by mutableIntStateOf(0)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(OPEN_ANKI_SETTINGS, false)) ankiSettingsRequest++
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra(OPEN_ANKI_SETTINGS, false)) ankiSettingsRequest++
         val sharedText = if (intent?.action == Intent.ACTION_SEND) {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
         } else null
 
         setContent {
-            val dark = isSystemInDarkTheme()
-            MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
-                YomiDictApp(initialQuery = sharedText, darkMode = dark)
+            val settings = observeAppPreferences(LocalContext.current)
+            val dark = useDarkTheme(settings.colorMode)
+            androidx.compose.runtime.CompositionLocalProvider(LocalAppPreferences provides settings) {
+                MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+                    YomiDictApp(initialQuery = sharedText, darkMode = dark, ankiSettingsRequest = ankiSettingsRequest)
+                }
             }
         }
     }
@@ -113,9 +127,13 @@ class MainActivity : ComponentActivity() {
 fun YomiDictApp(
     initialQuery: String?,
     darkMode: Boolean,
+    ankiSettingsRequest: Int = 0,
     vm: MainViewModel = viewModel()
 ) {
     val tab by vm.tab.collectAsState()
+    LaunchedEffect(ankiSettingsRequest) {
+        if (ankiSettingsRequest > 0) vm.selectTab(AppTab.SETTINGS)
+    }
     val queryText by vm.queryText.collectAsState()
     val suggestions by vm.suggestions.collectAsState()
     val showSuggestions by vm.showSuggestions.collectAsState()
@@ -170,19 +188,25 @@ fun YomiDictApp(
                     selected = tab == AppTab.SEARCH,
                     onClick = { vm.selectTab(AppTab.SEARCH) },
                     icon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    label = { Text("Поиск") }
+                    label = { Text(ui("Search")) }
                 )
                 NavigationBarItem(
                     selected = tab == AppTab.DICTIONARIES,
                     onClick = { vm.selectTab(AppTab.DICTIONARIES) },
                     icon = { Icon(Icons.Default.MenuBook, contentDescription = null) },
-                    label = { Text("Словари (${dictionaries.size})") }
+                    label = { Text("${ui("Dictionaries")} (${dictionaries.size})") }
                 )
                 NavigationBarItem(
                     selected = tab == AppTab.HISTORY,
                     onClick = { vm.selectTab(AppTab.HISTORY) },
                     icon = { Icon(Icons.Default.History, contentDescription = null) },
-                    label = { Text("История") }
+                    label = { Text(ui("History")) }
+                )
+                NavigationBarItem(
+                    selected = tab == AppTab.SETTINGS,
+                    onClick = { vm.selectTab(AppTab.SETTINGS) },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    label = { Text(ui("Settings")) }
                 )
             }
         },
@@ -191,7 +215,7 @@ fun YomiDictApp(
                 FloatingActionButton(
                     onClick = { pickZipLauncher.launch(arrayOf("application/zip", "text/plain", "application/octet-stream", "*/*")) }
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "Добавить словарь")
+                    Icon(Icons.Default.Add, contentDescription = ui("Add dictionary"))
                 }
             }
         }
@@ -213,7 +237,7 @@ fun YomiDictApp(
                         ) {
                             if (vm.canNavigateBack()) {
                                 IconButton(onClick = { vm.navigateBack() }) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = ui("Back"))
                                 }
                             }
                             OutlinedTextField(
@@ -221,7 +245,7 @@ fun YomiDictApp(
                                 onValueChange = { vm.onQueryChanged(it) },
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
-                                placeholder = { Text("Поиск (日本語 / romaji / рус)...") },
+                                placeholder = { Text(ui("Search Japanese, romaji or Russian…")) },
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                 keyboardActions = KeyboardActions(
                                     onSearch = {
@@ -233,14 +257,14 @@ fun YomiDictApp(
                                     Row {
                                         if (queryText.isNotEmpty()) {
                                             IconButton(onClick = { vm.onQueryChanged("") }) {
-                                                Icon(Icons.Default.Clear, contentDescription = "Очистить")
+                                                Icon(Icons.Default.Clear, contentDescription = ui("Clear"))
                                             }
                                         }
                                         IconButton(onClick = {
                                             keyboard?.hide()
                                             vm.search(queryText)
                                         }) {
-                                            Icon(Icons.Default.Search, contentDescription = "Искать")
+                                            Icon(Icons.Default.Search, contentDescription = ui("Search"))
                                         }
                                     }
                                 }
@@ -249,7 +273,7 @@ fun YomiDictApp(
                                 IconButton(onClick = { vm.toggleBookmark() }) {
                                     Icon(
                                         if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                        contentDescription = "Закладка"
+                                        contentDescription = ui("Bookmark")
                                     )
                                 }
                             }
@@ -272,7 +296,7 @@ fun YomiDictApp(
                                 FilterChip(
                                     selected = selectedTokenIndex == null,
                                     onClick = { vm.selectToken(null) },
-                                    label = { Text("Всё предложение") }
+                                    label = { Text(ui("Full sentence")) }
                                 )
                                 tokens.forEachIndexed { idx, tok ->
                                     FilterChip(
@@ -314,20 +338,20 @@ fun YomiDictApp(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    "Словари ещё не добавлены",
+                                    "No dictionaries yet",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    "Импортируйте .zip-словари формата Yomitan (JMdict-RU, JMnedict-RU, KANJIDIC2-RU) или оригинальный warodai.txt.",
+                                    "Import a Yomitan dictionary ZIP or the original warodai.txt file.",
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Spacer(Modifier.height(16.dp))
                                 Button(onClick = { showDownloadDialog = true }) {
                                     Icon(Icons.Default.CloudDownload, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Скачать готовые словари")
+                                    Text(ui("Browse dictionaries"))
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 OutlinedButton(onClick = {
@@ -336,7 +360,7 @@ fun YomiDictApp(
                                 }) {
                                     Icon(Icons.Default.Add, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Импортировать с устройства")
+                                    Text(ui("Import from device"))
                                 }
                             }
                         } else if (showSuggestions && suggestions.isNotEmpty()) {
@@ -409,6 +433,8 @@ fun YomiDictApp(
                     )
                 }
 
+                AppTab.SETTINGS -> AppSettingsScreen()
+
                 AppTab.HISTORY -> {
                     HistoryScreen(
                         history = history,
@@ -470,11 +496,11 @@ private fun DownloadCatalogDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Скачать словари") },
+        title = { Text(ui("Download dictionaries")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Словари загрузятся напрямую из релиза GitHub и автоматически добавятся в базу:",
+                    ui("Selected dictionaries will be downloaded and installed automatically."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -503,7 +529,7 @@ private fun DownloadCatalogDialog(
                                 if (installed) {
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        "установлен",
+                                        "installed",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -525,11 +551,11 @@ private fun DownloadCatalogDialog(
                 onClick = { onDownload(selected) },
                 enabled = selected.isNotEmpty()
             ) {
-                Text("Скачать (${selected.size})")
+                Text("${ui("Download")} (${selected.size})")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
+            TextButton(onClick = onDismiss) { Text(ui("Cancel")) }
         }
     )
 }
@@ -554,7 +580,7 @@ private fun DictionariesScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Словари",
+                ui("Dictionaries"),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
@@ -563,7 +589,7 @@ private fun DictionariesScreen(
                 OutlinedButton(onClick = onOpenCatalog) {
                     Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Скачать")
+                    Text(ui("Download"))
                 }
             }
         }
@@ -581,7 +607,7 @@ private fun DictionariesScreen(
                         fontWeight = FontWeight.Bold
                     )
                     val detail = importProgress.statusText
-                        ?: "${importProgress.fileName} — терминов: ${importProgress.termsImported}, кандзи: ${importProgress.kanjiImported}"
+                        ?: "${importProgress.fileName} — terms: ${importProgress.termsImported}, kanji: ${importProgress.kanjiImported}"
                     Text(detail, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
                     val frac = importProgress.downloadFraction
@@ -596,7 +622,7 @@ private fun DictionariesScreen(
 
         if (dictionaries.isEmpty() && importProgress == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Нажмите «Скачать» или «+» чтобы добавить словарь")
+                Text(ui("Tap Download or + to add a dictionary"))
             }
         } else {
             LazyColumn(
@@ -614,9 +640,9 @@ private fun DictionariesScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(dict.title, fontWeight = FontWeight.Bold)
                                 val stats = buildList {
-                                    if (dict.termCount > 0) add("слов: ${dict.termCount}")
-                                    if (dict.kanjiCount > 0) add("кандзи: ${dict.kanjiCount}")
-                                    if (dict.hasMeta) add("частотность/акцент")
+                                    if (dict.termCount > 0) add("terms: ${dict.termCount}")
+                                    if (dict.kanjiCount > 0) add("kanji: ${dict.kanjiCount}")
+                                    if (dict.hasMeta) add("frequency/pitch")
                                 }.joinToString(" • ")
                                 if (stats.isNotEmpty()) {
                                     Text(
@@ -637,17 +663,17 @@ private fun DictionariesScreen(
                                 onClick = { onMoveUp(idx) },
                                 enabled = idx > 0
                             ) {
-                                Icon(Icons.Default.ArrowUpward, contentDescription = "Выше", modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.ArrowUpward, contentDescription = ui("Move up"), modifier = Modifier.size(20.dp))
                             }
                             IconButton(
                                 onClick = { onMoveDown(idx) },
                                 enabled = idx < dictionaries.lastIndex
                             ) {
-                                Icon(Icons.Default.ArrowDownward, contentDescription = "Ниже", modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.ArrowDownward, contentDescription = ui("Move down"), modifier = Modifier.size(20.dp))
                             }
                             Switch(checked = dict.enabled, onCheckedChange = { onToggle(dict) })
                             IconButton(onClick = { pendingDelete = dict }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Удалить")
+                                Icon(Icons.Default.Delete, contentDescription = ui("Delete"))
                             }
                         }
                     }
@@ -660,16 +686,16 @@ private fun DictionariesScreen(
     pendingDelete?.let { d ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("Удалить словарь?") },
-            text = { Text("Удалить «${d.title}» из базы приложения?") },
+            title = { Text(ui("Delete dictionary?")) },
+            text = { Text("Delete “${d.title}” from this device?") },
             confirmButton = {
                 TextButton(onClick = {
                     onDelete(d)
                     pendingDelete = null
-                }) { Text("Удалить") }
+                }) { Text(ui("Delete")) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text("Отмена") }
+                TextButton(onClick = { pendingDelete = null }) { Text(ui("Cancel")) }
             }
         )
     }
@@ -685,8 +711,8 @@ private fun HistoryScreen(
     var subTab by remember { mutableIntStateOf(0) }
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = subTab) {
-            Tab(selected = subTab == 0, onClick = { subTab = 0 }, text = { Text("История (${history.size})") })
-            Tab(selected = subTab == 1, onClick = { subTab = 1 }, text = { Text("Закладки (${bookmarks.size})") })
+            Tab(selected = subTab == 0, onClick = { subTab = 0 }, text = { Text("${ui("History")} (${history.size})") })
+            Tab(selected = subTab == 1, onClick = { subTab = 1 }, text = { Text("${ui("Bookmarks")} (${bookmarks.size})") })
         }
         val list = if (subTab == 0) history else bookmarks
         if (subTab == 0 && history.isNotEmpty()) {
@@ -696,12 +722,12 @@ private fun HistoryScreen(
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.End
             ) {
-                TextButton(onClick = onClearHistory) { Text("Очистить историю") }
+                TextButton(onClick = onClearHistory) { Text(ui("Clear history")) }
             }
         }
         if (list.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(if (subTab == 0) "История пуста" else "Закладок пока нет")
+                Text(ui(if (subTab == 0) "No search history" else "No bookmarks yet"))
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {

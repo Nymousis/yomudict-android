@@ -59,6 +59,15 @@ data class SuggestionItem(
 
 class DictDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
+    private val mediaRoot = java.io.File(context.filesDir, "dictionary-media")
+
+    // ZIP paths are opaque keys, never filesystem paths.
+    fun mediaFile(id: Long, path: String): java.io.File {
+        val key = java.security.MessageDigest.getInstance("SHA-256").digest(path.toByteArray())
+        val name = android.util.Base64.encodeToString(key, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
+        return mediaRoot.resolve(id.toString()).resolve(name)
+    }
+
     companion object {
         private const val DB_NAME = "yomidict.db"
         private const val DB_VERSION = 2
@@ -264,6 +273,7 @@ class DictDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
         } finally {
             db.endTransaction()
         }
+        mediaRoot.resolve(dictId.toString()).deleteRecursively()
     }
 
     fun addHistory(query: String) {
@@ -519,6 +529,22 @@ class DictDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
         // Keep original order of kanji in query
         val order = uniq.withIndex().associate { it.value to it.index }
         return out.sortedBy { order[it.character] ?: Int.MAX_VALUE }
+    }
+
+    fun tagDetails(ids: Set<Long>): Map<Long, Map<String, List<String>>> {
+        if (ids.isEmpty()) return emptyMap()
+        val result = mutableMapOf<Long, MutableMap<String, List<String>>>()
+        val placeholders = ids.joinToString(",") { "?" }
+        readableDatabase.rawQuery(
+            "SELECT dict_id,name,category,notes,score FROM tags WHERE dict_id IN ($placeholders)",
+            ids.map { it.toString() }.toTypedArray()
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.getOrPut(c.getLong(0)) { mutableMapOf() }[c.getString(1)] =
+                    listOf(c.getString(2), c.getString(3), c.getString(4))
+            }
+        }
+        return result
     }
 
     fun findTermMeta(expressions: Collection<String>, enabledDictIds: List<Long>): Map<String, List<TermMetaRow>> {

@@ -150,7 +150,7 @@ class WarodaiImporter(private val dbHelper: DictDbHelper) {
 
         val entries = parseEntries(text)
         if (entries.isEmpty()) {
-            throw IllegalArgumentException("Файл не похож на warodai.txt (не найдено статей)")
+            throw IllegalArgumentException("No entries found in warodai.txt")
         }
         val byId = HashMap<String, Entry>(entries.size * 2)
         for (e in entries) {

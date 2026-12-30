@@ -1,0 +1,20 @@
+:root { --danger-color: #c12948; }
+:root[data-theme=dark] { --danger-color: #ff879b; }
+.pitch-source:not([hidden]) {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin: 6px 0;
+}
+.pitch-source .dict-badge { margin: 0; }
+.pronunciation {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 9px;
+    font-size: 17px;
+    line-height: 1.8;
+}
+.pronunciation-downstep-notation { font-size: 0.85em; font-variant-numeric: tabular-nums; }
+.pronunciation-graph { max-width: 100%; }

@@ -1,0 +1,26 @@
+html, body { height: auto; overflow: visible; }
+body { margin: 0; color: var(--text-color); background: var(--background-color); }
+.entry .actions, .entry .action-button, .entry-current-indicator-icon { display: none; }
+.gloss-image-container { max-height: max(100vh, 480px); }
+.gloss-sc-table-container { overflow-x: auto; }
+#tip-toast { position: fixed; bottom: 12px; left: 5%; max-width: 90%; padding: 8px 12px;
+    border-radius: 6px; background: var(--text-color); color: var(--background-color);
+    white-space: pre-line; pointer-events: none; z-index: 10; }
+.anki-add {
+    float: right;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    margin: 2px 0 4px 8px;
+    box-sizing: border-box;
+    border: 2px solid #559053;
+    border-radius: 4px;
+    background: #73ae66;
+    color: #fff;
+    font: bold 22px/1 sans-serif;
+    text-decoration: none;
+}
+.anki-add:hover, .anki-add:focus-visible { background: #4b8647; }
+
+.anki-add[data-anki-state=added] { background: #365c38; border-color: #71ae77; }

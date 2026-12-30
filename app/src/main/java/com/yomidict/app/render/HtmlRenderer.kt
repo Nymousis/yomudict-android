@@ -1,10 +1,9 @@
 package com.yomidict.app.render
 
-import com.google.gson.JsonElement
+import com.yomidict.app.db.TermRow
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.yomidict.app.db.KanjiRow
-import com.yomidict.app.db.TermMetaRow
 import com.yomidict.app.search.JapaneseUtils
 import com.yomidict.app.search.LookupResult
 import com.yomidict.app.search.MatchedTerm
@@ -13,30 +12,25 @@ import java.net.URLEncoder
 
 object HtmlRenderer {
 
-    private val ALLOWED_TAGS = setOf(
-        "span", "div", "ol", "ul", "li", "details", "summary",
-        "ruby", "rt", "rp", "table", "thead", "tbody", "tfoot", "tr", "td", "th",
-        "br", "a"
-    )
-
     fun renderLookup(
         result: LookupResult,
         darkMode: Boolean,
         showKanjiSection: Boolean = true,
-        selectedTokenIndex: Int? = null
+        selectedTokenIndex: Int? = null,
+        contextSentence: String? = null,
+        contextOffset: Int? = null
     ): String {
-        val sb = StringBuilder(4096)
-        sb.append(htmlHeader(darkMode, result.customCss))
+        val sb by lazy { StringBuilder(htmlHeader(darkMode, result.dictionaryStyles)) }
 
         if (result.query.isEmpty()) {
-            sb.append("""<div class="empty">Введите японское слово, предложение, ромадзи или русское слово для поиска.</div>""")
+            sb.append("""<div class="empty">Enter a Japanese word or sentence, romaji, or a Russian translation.</div>""")
             sb.append(htmlFooter())
             return sb.toString()
         }
 
         // Reverse search results (Russian/English -> Japanese)
         if (result.reverseMatches.isNotEmpty() && result.matchedTerms.isEmpty() && result.sentenceTokens.isEmpty()) {
-            sb.append("""<div class="section-title">Найдено по переводу (${result.reverseMatches.size})</div>""")
+            sb.append("""<div class="section-title">Translation matches (${result.reverseMatches.size})</div>""")
             for (item in result.reverseMatches) {
                 val qEnc = urlEnc(item.expression)
                 sb.append("""<a class="rev-card" href="?query=$qEnc">""")
@@ -54,50 +48,56 @@ object HtmlRenderer {
             return sb.toString()
         }
 
-        // If user clicked a specific token chip inside a sentence
-        if (selectedTokenIndex != null && selectedTokenIndex in result.sentenceTokens.indices) {
-            val tok = result.sentenceTokens[selectedTokenIndex]
-            renderTermGroups(sb, tok.matches, result.metaByExpr, result.dictPriorities)
-            if (tok.matches.isEmpty()) {
-                sb.append("""<div class="empty">Нет словарных статей для «${esc(tok.surface)}».</div>""")
-            }
-            sb.append(htmlFooter())
-            return sb.toString()
-        }
-
-        // Full sentence breakdown mode (all words, particles, and grammar!)
-        if (result.showSentenceOverview && result.sentenceTokens.size >= 2) {
+        if (selectedTokenIndex == null && result.showSentenceOverview && result.sentenceTokens.size >= 2) {
             renderSentenceBreakdown(sb, result, showKanjiSection)
             sb.append(htmlFooter())
             return sb.toString()
         }
 
-        // Single-word / phrase mode
-        if (result.matchedTerms.isEmpty() && result.grammarMatches.isEmpty() && result.kanjiRows.isEmpty()) {
-            sb.append("""<div class="empty">Ничего не найдено по запросу «${esc(result.query)}».</div>""")
-            sb.append(htmlFooter())
-            return sb.toString()
-        }
+        val token = selectedTokenIndex?.let { result.sentenceTokens.getOrNull(it) }
+        val query = token?.surface ?: result.query
+        val terms = token?.matches ?: result.matchedTerms
+        val grammar = if (token == null) result.grammarMatches else emptyList()
+        val kanji = if (token == null && showKanjiSection) result.kanjiRows else emptyList()
+        return displayPage(result, query, (terms + grammar).distinctBy { it.row.id }, kanji, darkMode,
+            contextSentence ?: result.query,
+            if (contextSentence != null) contextOffset?.plus(token?.startIndex ?: 0) else token?.startIndex)
+    }
 
-        renderTermGroups(sb, result.matchedTerms, result.metaByExpr, result.dictPriorities)
+    private val gson = com.google.gson.Gson()
 
-        // Grammar breakdown (e.g. Naminori entries for suffixes of a conjugated verb)
-        val shownIds = result.matchedTerms.map { it.row.id }.toHashSet()
-        val extraGrammar = result.grammarMatches.filter { it.row.id !in shownIds }
-        if (extraGrammar.isNotEmpty()) {
-            sb.append("""<div class="section-title">Грамматика и конструкции (${extraGrammar.size})</div>""")
-            renderGrammarCards(sb, extraGrammar, result.dictPriorities)
-        }
-
-        if (showKanjiSection && result.kanjiRows.isNotEmpty()) {
-            sb.append("""<div class="section-title">Кандзи (${result.kanjiRows.size})</div>""")
-            for (kr in result.kanjiRows) {
-                renderKanjiCard(sb, kr)
-            }
-        }
-
-        sb.append(htmlFooter())
-        return sb.toString()
+    private fun displayPage(
+        result: LookupResult?, query: String, terms: List<MatchedTerm>, kanji: List<KanjiRow>, dark: Boolean,
+        sourceSentence: String? = null, tokenOffset: Int? = null
+    ): String {
+        val groups = terms.groupBy { it.row.expression to it.row.reading }.values
+            .sortedWith(compareByDescending<List<MatchedTerm>> { group -> group.maxOf { it.matchedSource.length } }
+                .thenBy { group -> group.minOf { result?.dictPriorities?.get(it.row.dictId) ?: 999 } })
+            .map { group -> group.sortedBy { result?.dictPriorities?.get(it.row.dictId) ?: 999 } }
+        val payload = gson.toJson(mapOf(
+            "query" to query, "sourceSentence" to sourceSentence, "tokenOffset" to tokenOffset, "groups" to groups, "kanji" to kanji,
+            "meta" to result?.metaByExpr.orEmpty(), "tags" to result?.tagDetails.orEmpty(),
+            "styles" to result?.dictionaryStyles.orEmpty()
+        ))
+        return """
+<!doctype html>
+<html lang="en" data-page-type="popup" data-theme="${if (dark) "dark" else "light"}"
+ data-term-display-mode="ruby" data-frequency-display-mode="split-tags" data-average-frequency="false"
+ data-show-pronunciation-text="true" data-show-pronunciation-graph="true"
+ data-show-pronunciation-downstep-position="true" data-compact-tags="true" data-anki-enabled="false" data-audio-enabled="false">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<link rel="stylesheet" href="/yomitan/material.css">
+<link rel="stylesheet" href="/yomitan/display.css">
+<link rel="stylesheet" href="/yomitan/display-pronunciation.css">
+<link rel="stylesheet" href="/yomitan/structured-content.css">
+<link rel="stylesheet" href="/yomitan/android.css">
+<script type="module" src="/yomitan/entries.js"></script>
+</head><body><template id="payload">${esc(payload)}</template>
+<main id="dictionary-entries"></main><div id="tip-toast" hidden></div></body></html>
+"""
     }
 
     private fun renderSentenceBreakdown(sb: StringBuilder, result: LookupResult, showKanjiSection: Boolean) {
@@ -110,7 +110,7 @@ object HtmlRenderer {
 
         // 1. Content words in sentence order
         if (wordTokens.isNotEmpty()) {
-            sb.append("""<div class="section-title">Слова предложения (${wordTokens.size})</div>""")
+            sb.append("""<div class="section-title">Words (${wordTokens.size})</div>""")
             for (tok in wordTokens) {
                 renderTokenCard(sb, tok, result.dictPriorities)
             }
@@ -118,13 +118,13 @@ object HtmlRenderer {
 
         // 2. Grammar constructions detected across the sentence (e.g., from Naminori / DOJG)
         if (result.grammarMatches.isNotEmpty()) {
-            sb.append("""<div class="section-title">Грамматика и конструкции (${result.grammarMatches.size})</div>""")
+            sb.append("""<div class="section-title">Grammar and patterns (${result.grammarMatches.size})</div>""")
             renderGrammarCards(sb, result.grammarMatches, result.dictPriorities)
         }
 
         // 3. Dedicated category for grammatical particles (は, が, を, に, で, の, ので...)
         if (particleTokens.isNotEmpty()) {
-            sb.append("""<div class="section-title">Грамматические частицы (${particleTokens.size})</div>""")
+            sb.append("""<div class="section-title">Particles (${particleTokens.size})</div>""")
             for (tok in particleTokens) {
                 renderTokenCard(sb, tok, result.dictPriorities)
             }
@@ -132,7 +132,7 @@ object HtmlRenderer {
 
         // 4. Kanji in sentence
         if (showKanjiSection && result.kanjiRows.isNotEmpty()) {
-            sb.append("""<div class="section-title">Кандзи (${result.kanjiRows.size})</div>""")
+            sb.append("""<div class="section-title">Kanji (${result.kanjiRows.size})</div>""")
             for (kr in result.kanjiRows) {
                 renderKanjiCard(sb, kr)
             }
@@ -163,7 +163,7 @@ object HtmlRenderer {
         }
         sb.append("</div></div>")
         if (tok.isParticle) {
-            sb.append("""<span class="prt-pill">частица</span>""")
+            sb.append("""<span class="prt-pill">particle</span>""")
         }
         sb.append("</div>")
 
@@ -172,7 +172,7 @@ object HtmlRenderer {
         }
 
         if (sortedMatches.isEmpty()) {
-            sb.append("""<div class="muted-note">Нет словарной статьи</div>""")
+            sb.append("""<div class="muted-note">No dictionary entry</div>""")
         } else {
             // Show up to 1 top entry per dictionary (ordered strictly by dictionary priority)
             val seenDicts = HashSet<Long>()
@@ -181,7 +181,7 @@ object HtmlRenderer {
                 sb.append("""<div class="dict-block">""")
                 sb.append("""<span class="dict-badge">${esc(mt.row.dictTitle)}</span>""")
                 sb.append("""<div class="gloss-body">""")
-                renderGlossArray(sb, mt.row.glossJson)
+                renderGlossArray(sb, mt.row)
                 sb.append("</div></div>")
             }
         }
@@ -206,86 +206,13 @@ object HtmlRenderer {
             sb.append("""<span class="grammar-pill">${esc(mt.row.dictTitle)}</span>""")
             sb.append("</div>")
             sb.append("""<div class="gloss-body">""")
-            renderGlossArray(sb, mt.row.glossJson)
+            renderGlossArray(sb, mt.row)
             sb.append("</div></div>")
         }
     }
 
-    private fun renderTermGroups(
-        sb: StringBuilder,
-        matchedTerms: List<MatchedTerm>,
-        metaByExpr: Map<String, List<TermMetaRow>>,
-        dictPrio: Map<Long, Int>
-    ) {
-        // Group matched terms by (expression, reading) and respect strict dictionary priority
-        val groups = LinkedHashMap<Pair<String, String>, MutableList<MatchedTerm>>()
-        for (mt in matchedTerms) {
-            val key = mt.row.expression to mt.row.reading
-            groups.getOrPut(key) { mutableListOf() }.add(mt)
-        }
-
-        val orderedGroups = groups.entries.sortedWith(
-            compareByDescending<Map.Entry<Pair<String, String>, MutableList<MatchedTerm>>> { e ->
-                e.value.maxOf { it.matchedSource.length }
-            }.thenBy { e ->
-                e.value.minOf { dictPrio[it.row.dictId] ?: 999 }
-            }.thenByDescending { e ->
-                e.value.maxOf { it.row.score }
-            }
-        )
-
-        for ((pair, rawItems) in orderedGroups) {
-            val items = rawItems.sortedWith(
-                compareBy<MatchedTerm> { dictPrio[it.row.dictId] ?: 999 }
-                    .thenByDescending { it.row.score }
-                    .thenBy { it.row.id }
-            )
-            val (expr, read) = pair
-            val first = items.first()
-            sb.append("""<div class="entry-card">""")
-            sb.append("""<div class="headword-row">""")
-            sb.append("""<div class="headword-main">""")
-            if (read.isNotEmpty() && read != expr) {
-                sb.append("""<div class="reading">${esc(read)}</div>""")
-            }
-            sb.append("""<div class="expression">${renderClickableExpression(expr)}</div>""")
-            sb.append("</div>")
-
-            val metas = metaByExpr[expr].orEmpty()
-            if (metas.isNotEmpty()) {
-                sb.append("""<div class="meta-row">""")
-                renderMetaBadges(sb, metas)
-                sb.append("</div>")
-            }
-            sb.append("</div>")
-
-            if (first.reasons.isNotEmpty()) {
-                val chain = first.reasons.joinToString(" ← ")
-                sb.append("""<div class="deinflect">${esc(first.matchedSource)} → ${esc(chain)}</div>""")
-            }
-
-            for (mt in items) {
-                sb.append("""<div class="dict-block">""")
-                sb.append("""<span class="dict-badge">${esc(mt.row.dictTitle)}</span>""")
-                sb.append("""<div class="gloss-body">""")
-                renderGlossArray(sb, mt.row.glossJson)
-                sb.append("</div></div>")
-            }
-            sb.append("</div>")
-        }
-    }
-
-    fun renderKanjiOnly(kanjiRows: List<KanjiRow>, charQuery: String, darkMode: Boolean): String {
-        val sb = StringBuilder(2048)
-        sb.append(htmlHeader(darkMode, ""))
-        if (kanjiRows.isEmpty()) {
-            sb.append("""<div class="empty">Нет данных по кандзи «${esc(charQuery)}». Импортируйте KANJIDIC2-RU.</div>""")
-        } else {
-            for (kr in kanjiRows) renderKanjiCard(sb, kr)
-        }
-        sb.append(htmlFooter())
-        return sb.toString()
-    }
+    fun renderKanjiOnly(kanjiRows: List<KanjiRow>, charQuery: String, darkMode: Boolean): String =
+        displayPage(null, charQuery, emptyList(), kanjiRows, darkMode)
 
     private fun renderKanjiCard(sb: StringBuilder, kr: KanjiRow) {
         sb.append("""<div class="kanji-card">""")
@@ -302,10 +229,10 @@ object HtmlRenderer {
             sb.append("""<div class="kanji-meanings">${esc(meanings.joinToString("; "))}</div>""")
         }
         if (kr.onyomi.isNotEmpty()) {
-            sb.append("""<div class="kanji-read"><b>Он:</b> ${esc(kr.onyomi)}</div>""")
+            sb.append("""<div class="kanji-read"><b>On:</b> ${esc(kr.onyomi)}</div>""")
         }
         if (kr.kunyomi.isNotEmpty()) {
-            sb.append("""<div class="kanji-read"><b>Кун:</b> ${esc(kr.kunyomi)}</div>""")
+            sb.append("""<div class="kanji-read"><b>Kun:</b> ${esc(kr.kunyomi)}</div>""")
         }
         sb.append("</div></div>")
 
@@ -317,12 +244,12 @@ object HtmlRenderer {
         if (stats.size() > 0) {
             sb.append("""<div class="kanji-stats">""")
             val labels = mapOf(
-                "strokes" to "Черт",
-                "grade" to "Класс",
-                "freq" to "Частота",
+                "strokes" to "Strokes",
+                "grade" to "Grade",
+                "freq" to "Frequency",
                 "jlpt_old" to "JLPT",
-                "radical" to "Ключ",
-                "nanori" to "Нанори"
+                "radical" to "Radical",
+                "nanori" to "Nanori"
             )
             for ((k, v) in stats.entrySet()) {
                 val lbl = labels[k] ?: k
@@ -331,47 +258,6 @@ object HtmlRenderer {
             sb.append("</div>")
         }
         sb.append("</div>")
-    }
-
-    private fun renderMetaBadges(sb: StringBuilder, metas: List<TermMetaRow>) {
-        var shown = 0
-        for (m in metas) {
-            if (shown >= 4) break
-            try {
-                val el = JsonParser.parseString(m.dataJson)
-                if (m.mode == "freq") {
-                    val freqText = when {
-                        el.isJsonPrimitive -> el.asString
-                        el.isJsonObject -> {
-                            val o = el.asJsonObject
-                            val f = o.get("frequency")
-                            when {
-                                f == null -> o.get("displayValue")?.asString ?: ""
-                                f.isJsonPrimitive -> f.asString
-                                f.isJsonObject -> f.asJsonObject.get("displayValue")?.asString
-                                    ?: f.asJsonObject.get("value")?.asString ?: ""
-                                else -> ""
-                            }
-                        }
-                        else -> ""
-                    }
-                    if (freqText.isNotEmpty()) {
-                        sb.append("""<span class="freq-pill">${esc(m.dictTitle)}: ${esc(freqText)}</span>""")
-                        shown++
-                    }
-                } else if (m.mode == "pitch" && el.isJsonObject) {
-                    val pitches = el.asJsonObject.getAsJsonArray("pitches")
-                    if (pitches != null && pitches.size() > 0) {
-                        val pos = pitches[0].asJsonObject.get("position")?.asString ?: ""
-                        if (pos.isNotEmpty()) {
-                            sb.append("""<span class="pitch-pill">[$pos]</span>""")
-                            shown++
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-            }
-        }
     }
 
     private fun renderClickableExpression(expr: String): String {
@@ -386,127 +272,11 @@ object HtmlRenderer {
         return sb.toString()
     }
 
-    private fun renderGlossArray(sb: StringBuilder, glossJson: String) {
-        val root = try {
-            JsonParser.parseString(glossJson)
-        } catch (_: Exception) {
-            sb.append(esc(glossJson))
-            return
-        }
-        if (!root.isJsonArray) {
-            renderGlossItem(sb, root)
-            return
-        }
-        val arr = root.asJsonArray
-        if (arr.size() == 1) {
-            renderGlossItem(sb, arr[0])
-        } else {
-            sb.append("<ol class=\"gloss-list\">")
-            for (item in arr) {
-                sb.append("<li>")
-                renderGlossItem(sb, item)
-                sb.append("</li>")
-            }
-            sb.append("</ol>")
-        }
-    }
-
-    private fun renderGlossItem(sb: StringBuilder, el: JsonElement) {
-        when {
-            el.isJsonPrimitive && el.asJsonPrimitive.isString -> {
-                sb.append(esc(el.asString).replace("\n", "<br>"))
-            }
-            el.isJsonObject -> {
-                val obj = el.asJsonObject
-                val type = obj.get("type")?.asString
-                when (type) {
-                    "structured-content" -> {
-                        obj.get("content")?.let { renderNode(sb, it) }
-                    }
-                    "text" -> {
-                        sb.append(esc(obj.get("text")?.asString ?: "").replace("\n", "<br>"))
-                    }
-                    else -> {
-                        obj.get("content")?.let { renderNode(sb, it) }
-                    }
-                }
-            }
-        }
-    }
-
-    private fun renderNode(sb: StringBuilder, node: JsonElement) {
-        when {
-            node.isJsonPrimitive && node.asJsonPrimitive.isString -> {
-                sb.append(esc(node.asString).replace("\n", "<br>"))
-            }
-            node.isJsonArray -> {
-                for (child in node.asJsonArray) renderNode(sb, child)
-            }
-            node.isJsonObject -> {
-                val obj = node.asJsonObject
-                val rawTag = obj.get("tag")?.asString ?: "span"
-                val tag = if (rawTag in ALLOWED_TAGS) rawTag else "span"
-                if (tag == "br") {
-                    sb.append("<br>")
-                    return
-                }
-                sb.append('<').append(tag)
-                obj.get("lang")?.asString?.let {
-                    sb.append(""" lang="${esc(it)}"""")
-                }
-                obj.get("title")?.asString?.let {
-                    sb.append(""" title="${esc(it)}" data-tip="${esc(it)}"""")
-                }
-                if (tag == "a") {
-                    val href = obj.get("href")?.asString ?: ""
-                    if (href.startsWith("?") || href.startsWith("http://") || href.startsWith("https://")) {
-                        sb.append(""" href="${esc(href)}"""")
-                    }
-                }
-                if (tag == "details" && obj.get("open")?.asBoolean == true) {
-                    sb.append(" open")
-                }
-                obj.getAsJsonObject("data")?.let { data ->
-                    for ((k, v) in data.entrySet()) {
-                        if (v.isJsonPrimitive) {
-                            sb.append(""" data-${esc(k)}="${esc(v.asString)}"""")
-                        }
-                    }
-                }
-                obj.getAsJsonObject("style")?.let { style ->
-                    val css = buildInlineCss(style)
-                    if (css.isNotEmpty()) {
-                        sb.append(""" style="$css"""")
-                    }
-                }
-                sb.append('>')
-                obj.get("content")?.let { renderNode(sb, it) }
-                sb.append("</").append(tag).append('>')
-            }
-        }
-    }
-
-    private fun buildInlineCss(style: JsonObject): String {
-        val sb = StringBuilder()
-        for ((k, v) in style.entrySet()) {
-            if (!v.isJsonPrimitive) continue
-            val prop = camelToKebab(k)
-            val valStr = v.asString.replace("\"", "").replace(";", "")
-            sb.append(prop).append(':').append(valStr).append(';')
-        }
-        return sb.toString()
-    }
-
-    private fun camelToKebab(s: String): String {
-        val sb = StringBuilder(s.length + 4)
-        for (c in s) {
-            if (c.isUpperCase()) {
-                sb.append('-').append(c.lowercaseChar())
-            } else {
-                sb.append(c)
-            }
-        }
-        return sb.toString()
+    // JSON stays inert until the local module reads it with textContent.
+    private fun renderGlossArray(sb: StringBuilder, row: TermRow) {
+        sb.append("""<div class="definition-item" data-id="${row.dictId}" data-dictionary="${esc(row.dictTitle)}">""")
+        sb.append(esc(row.glossJson))
+        sb.append("</div>")
     }
 
     private fun esc(s: String): String =
@@ -517,7 +287,7 @@ object HtmlRenderer {
 
     private fun urlEnc(s: String): String = URLEncoder.encode(s, "UTF-8")
 
-    private fun htmlHeader(dark: Boolean, customCss: String): String {
+    private fun htmlHeader(dark: Boolean, styles: Map<Long, String>): String {
         val bg = if (dark) "#121316" else "#F6F7FA"
         val card = if (dark) "#1C1E24" else "#FFFFFF"
         val fg = if (dark) "#E8EAF0" else "#1A1C22"
@@ -532,8 +302,13 @@ object HtmlRenderer {
 
         return """
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en" data-theme="${if (dark) "dark" else "light"}">
 <head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<link rel="stylesheet" href="/yomitan/display-pronunciation.css">
+<link rel="stylesheet" href="/yomitan/pitch.css">
+<script type="module" src="/yomitan/pitch.js"></script>
+<script type="module" src="/yomitan/render.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0">
 <style>
@@ -613,7 +388,7 @@ object HtmlRenderer {
     flex-wrap: wrap;
     gap: 4px;
   }
-  .freq-pill, .pitch-pill {
+  .freq-pill {
     font-size: 11px;
     font-weight: 700;
     padding: 2px 6px;
@@ -738,28 +513,30 @@ object HtmlRenderer {
     z-index: 999;
   }
   #tip-toast.show { opacity: 1; }
-  $customCss
+  :root {
+    --font-size-no-units: 15;
+    --line-height: 1.5;
+    --text-color: $fg;
+    --text-color-light2: $border;
+    --text-color-light3: $muted;
+    --background-color-dark1: $bg;
+    --gloss-image-background-color: $bg;
+    --accent-color: $link;
+    --accent-color-dark: $link;
+    --link-color: $link;
+    --list-padding1: 1.5em;
+    --list-padding2: 1.25em;
+  }
+  .definition-item:not([data-ready]) { visibility: hidden; }
 </style>
 </head>
 <body>
+${styles.entries.joinToString("") { (id, css) -> """<template id="css-$id">${esc(css)}</template>""" }}
 """.trimIndent()
     }
 
     private fun htmlFooter(): String = """
 <div id="tip-toast"></div>
-<script>
-  var tipTimer;
-  document.addEventListener('click', function(e) {
-    var el = e.target.closest('[data-tip]');
-    if (el) {
-      var t = document.getElementById('tip-toast');
-      t.textContent = el.getAttribute('data-tip');
-      t.classList.add('show');
-      clearTimeout(tipTimer);
-      tipTimer = setTimeout(function(){ t.classList.remove('show'); }, 2200);
-    }
-  });
-</script>
 </body>
 </html>
 """.trimIndent()

@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class AppTab { SEARCH, DICTIONARIES, HISTORY }
+enum class AppTab { SEARCH, DICTIONARIES, HISTORY, SETTINGS }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -223,9 +223,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     ok++
-                    _statusMessage.value = "Импортирован словарь: $title"
+                    _statusMessage.value = "Imported: $title"
                 } catch (e: Exception) {
-                    _statusMessage.value = "Ошибка импорта: ${e.message}"
+                    _statusMessage.value = "Import failed: ${e.message}"
                 }
             }
             _importProgress.value = null
@@ -245,7 +245,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 var lastErr: Exception? = null
                 for ((idx, url) in item.urls.withIndex()) {
                     var tmpFile: java.io.File? = null
-                    val sourceLabel = if (idx == 0) "Скачивание" else "Резервное зеркало"
+                    val sourceLabel = if (idx == 0) "Downloading" else "Backup mirror"
                     try {
                         _importProgress.value = ImportProgress(
                             fileName = item.fileName,
@@ -253,7 +253,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             termsImported = 0,
                             kanjiImported = 0,
                             downloadFraction = 0f,
-                            statusText = "$sourceLabel: подключение..."
+                            statusText = "$sourceLabel: connecting..."
                         )
                         val downloadedFile = withContext(Dispatchers.IO) {
                             DictCatalog.downloadUrlToCache(
@@ -263,8 +263,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             ) { dl, tot ->
                                 val dlMb = String.format(java.util.Locale.US, "%.1f", dl / 1048576.0)
                                 val totText = if (tot > 0) {
-                                    " / ${String.format(java.util.Locale.US, "%.1f", tot / 1048576.0)} МБ"
-                                } else " МБ"
+                                    " / ${String.format(java.util.Locale.US, "%.1f", tot / 1048576.0)} MB"
+                                } else " MB"
                                 val frac = if (tot > 0) (dl.toFloat() / tot.toFloat()).coerceIn(0f, 1f) else null
                                 _importProgress.value = ImportProgress(
                                     fileName = item.fileName,
@@ -292,7 +292,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 termsImported = 0,
                                 kanjiImported = 0,
                                 downloadFraction = null,
-                                statusText = "Основной источник не сработал (${e.message}), пробую зеркало..."
+                                statusText = "Download failed (${e.message}). Trying the mirror…"
                             )
                         }
                     } finally {
@@ -301,9 +301,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (installedTitle != null) {
                     ok++
-                    _statusMessage.value = "Установлен словарь: $installedTitle"
+                    _statusMessage.value = "Installed: $installedTitle"
                 } else {
-                    _statusMessage.value = "Ошибка (${item.title}): ${lastErr?.message}"
+                    _statusMessage.value = "Error (${item.title}): ${lastErr?.message}"
                 }
             }
             _importProgress.value = null
@@ -357,7 +357,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { db.deleteDictionary(dict.id) }
             refreshDictionaries()
-            _statusMessage.value = "Удалён словарь: ${dict.title}"
+            _statusMessage.value = "Removed: ${dict.title}"
         }
     }
 

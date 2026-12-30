@@ -8,11 +8,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -56,7 +57,17 @@ import kotlinx.coroutines.withContext
 class PopupActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val initial = intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim().orEmpty()
+        val lookupUri = intent.data?.takeIf {
+            intent.action == Intent.ACTION_VIEW && it.scheme == "yomudict" && it.host == "lookup"
+        }
+        val initial = (lookupUri?.getQueryParameter("word")
+            ?: intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()).orEmpty().trim()
+        val source = lookupUri?.getQueryParameter("sentence")?.takeIf { it.length <= 12_000 }
+        val sourceOffset = lookupUri?.getQueryParameter("offset")?.toIntOrNull()?.let { offset ->
+            source?.let { text ->
+                if (offset in 0..text.codePointCount(0, text.length)) text.offsetByCodePoints(0, offset) else null
+            }
+        }?.takeIf { source?.startsWith(initial, it) == true }
         if (initial.isEmpty()) {
             finish()
             return
@@ -66,121 +77,129 @@ class PopupActivity : ComponentActivity() {
         val engine = LookupEngine(db)
 
         setContent {
-            val dark = isSystemInDarkTheme()
-            MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
-                var currentQuery by remember { mutableStateOf(initial) }
-                var lookupRes by remember { mutableStateOf<LookupResult?>(null) }
-                var selectedToken by remember { mutableStateOf<Int?>(null) }
-                var html by remember { mutableStateOf("") }
-                var loading by remember { mutableStateOf(true) }
+            val settings = observeAppPreferences(LocalContext.current)
+            val dark = useDarkTheme(settings.colorMode)
+            androidx.compose.runtime.CompositionLocalProvider(LocalAppPreferences provides settings) {
+                MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+                    var currentQuery by remember { mutableStateOf(initial) }
+                    var lookupRes by remember { mutableStateOf<LookupResult?>(null) }
+                    var selectedToken by remember { mutableStateOf<Int?>(null) }
+                    var html by remember { mutableStateOf("") }
+                    var loading by remember { mutableStateOf(true) }
 
-                LaunchedEffect(currentQuery) {
-                    loading = true
-                    selectedToken = null
-                    val res = withContext(Dispatchers.IO) {
-                        db.addHistory(currentQuery)
-                        engine.lookup(currentQuery)
+                    LaunchedEffect(currentQuery) {
+                        loading = true
+                        selectedToken = null
+                        val res = withContext(Dispatchers.IO) {
+                            db.addHistory(currentQuery)
+                            engine.lookup(currentQuery)
+                        }
+                        lookupRes = res
+                        html = withContext(Dispatchers.Default) {
+                            HtmlRenderer.renderLookup(res, darkMode = dark, selectedTokenIndex = null,
+                                contextSentence = source.takeIf { currentQuery == initial && sourceOffset != null },
+                                contextOffset = sourceOffset)
+                        }
+                        loading = false
                     }
-                    lookupRes = res
-                    html = withContext(Dispatchers.Default) {
-                        HtmlRenderer.renderLookup(res, darkMode = dark, selectedTokenIndex = null)
-                    }
-                    loading = false
-                }
 
-                LaunchedEffect(selectedToken, dark) {
-                    val res = lookupRes ?: return@LaunchedEffect
-                    html = withContext(Dispatchers.Default) {
-                        HtmlRenderer.renderLookup(res, darkMode = dark, selectedTokenIndex = selectedToken)
+                    LaunchedEffect(selectedToken, dark) {
+                        val res = lookupRes ?: return@LaunchedEffect
+                        html = withContext(Dispatchers.Default) {
+                            HtmlRenderer.renderLookup(res, darkMode = dark, selectedTokenIndex = selectedToken,
+                                contextSentence = source.takeIf { currentQuery == initial && sourceOffset != null },
+                                contextOffset = sourceOffset)
+                        }
                     }
-                }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Transparent)
-                        .clickable(
-                            indication = null,
-                            interactionSource = remember { MutableInteractionSource() }
-                        ) { finish() },
-                    contentAlignment = Alignment.BottomCenter
-                ) {
-                    Surface(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight(0.76f)
+                            .fillMaxSize()
+                            .background(Color.Transparent)
                             .clickable(
                                 indication = null,
                                 interactionSource = remember { MutableInteractionSource() }
-                            ) {},
-                        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-                        tonalElevation = 6.dp
+                            ) { finish() },
+                        contentAlignment = Alignment.BottomCenter
                     ) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "YomiDict: $currentQuery",
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                IconButton(onClick = {
-                                    val open = Intent(this@PopupActivity, MainActivity::class.java).apply {
-                                        action = Intent.ACTION_SEND
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, currentQuery)
-                                    }
-                                    startActivity(open)
-                                    finish()
-                                }) {
-                                    Icon(Icons.Default.OpenInFull, contentDescription = "Открыть полностью")
-                                }
-                                IconButton(onClick = { finish() }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Закрыть")
-                                }
-                            }
-
-                            if (loading) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
-
-                            val tokens = lookupRes?.sentenceTokens.orEmpty()
-                            if (tokens.size >= 2) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight(0.76f)
+                                .clickable(
+                                    indication = null,
+                                    interactionSource = remember { MutableInteractionSource() }
+                                ) {},
+                            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                            tonalElevation = 6.dp
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(horizontal = 10.dp, vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        .height(44.dp)
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    FilterChip(
-                                        selected = selectedToken == null,
-                                        onClick = { selectedToken = null },
-                                        label = { Text("Всё предложение") }
+                                    Text(
+                                        "yomudict: $currentQuery",
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    tokens.forEachIndexed { idx, tok ->
-                                        FilterChip(
-                                            selected = selectedToken == idx,
-                                            onClick = { selectedToken = idx },
-                                            label = { Text(tok.surface) }
-                                        )
+                                    IconButton(onClick = {
+                                        val open = Intent(this@PopupActivity, MainActivity::class.java).apply {
+                                            action = Intent.ACTION_SEND
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, currentQuery)
+                                        }
+                                        startActivity(open)
+                                        finish()
+                                    }) {
+                                        Icon(Icons.Default.OpenInFull, contentDescription = ui("Open in app"))
+                                    }
+                                    IconButton(onClick = { finish() }) {
+                                        Icon(Icons.Default.Close, contentDescription = ui("Close"))
                                     }
                                 }
-                            }
 
-                            DictWebView(
-                                html = html,
-                                modifier = Modifier.fillMaxSize(),
-                                onQueryClick = { q -> currentQuery = q },
-                                onKanjiClick = { ch -> currentQuery = ch }
-                            )
+                                if (loading) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+
+                                val tokens = lookupRes?.sentenceTokens.orEmpty()
+                                if (tokens.size >= 2) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(horizontal = 10.dp, vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = selectedToken == null,
+                                            onClick = { selectedToken = null },
+                                            label = { Text(ui("Full sentence")) }
+                                        )
+                                        tokens.forEachIndexed { idx, tok ->
+                                            FilterChip(
+                                                selected = selectedToken == idx,
+                                                onClick = { selectedToken = idx },
+                                                label = { Text(tok.surface) }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                DictWebView(
+                                    html = html,
+                                    modifier = Modifier.fillMaxSize(),
+                                    onQueryClick = { q -> currentQuery = q },
+                                    onKanjiClick = { ch -> currentQuery = ch }
+                                )
+                            }
                         }
                     }
                 }

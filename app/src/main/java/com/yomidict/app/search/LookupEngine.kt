@@ -27,7 +27,8 @@ data class LookupResult(
     val metaByExpr: Map<String, List<TermMetaRow>>,
     val reverseMatches: List<SuggestionItem> = emptyList(),
     val dictPriorities: Map<Long, Int> = emptyMap(),
-    val customCss: String = "",
+    val tagDetails: Map<Long, Map<String, List<String>>> = emptyMap(),
+    val dictionaryStyles: Map<Long, String> = emptyMap(),
     val sentenceTokens: List<SentenceToken> = emptyList(),
     val grammarMatches: List<MatchedTerm> = emptyList(),
     val showSentenceOverview: Boolean = false
@@ -64,7 +65,7 @@ class LookupEngine(private val db: DictDbHelper) {
         if (enabledIds.isEmpty()) return LookupResult(query, emptyList(), emptyList(), emptyMap())
 
         val dictPrio = dicts.associate { it.id to it.priority }
-        val customCss = dicts.mapNotNull { it.stylesCss.takeIf { css -> css.isNotBlank() } }.joinToString("\n")
+        val dictionaryStyles = dicts.filter { it.stylesCss.isNotBlank() }.associate { it.id to it.stylesCss }
 
         // Reverse search if Cyrillic
         if (JapaneseUtils.isCyrillic(query)) {
@@ -76,7 +77,7 @@ class LookupEngine(private val db: DictDbHelper) {
                 metaByExpr = emptyMap(),
                 reverseMatches = rev,
                 dictPriorities = dictPrio,
-                customCss = customCss
+                dictionaryStyles = dictionaryStyles
             )
         }
 
@@ -109,7 +110,7 @@ class LookupEngine(private val db: DictDbHelper) {
 
         val kanjiList = JapaneseUtils.extractKanji(effectiveQuery.take(20))
         val kanjiRows = db.findKanji(kanjiList, enabledIds)
-        val exprs = (sorted.map { it.row.expression } + tokens.flatMap { t -> t.matches.take(2).map { it.row.expression } })
+        val exprs = (listOf(query) + sorted.map { it.row.expression } + tokens.flatMap { t -> t.matches.take(2).map { it.row.expression } })
             .distinct().take(40)
         val meta = db.findTermMeta(exprs, enabledIds)
 
@@ -125,9 +126,11 @@ class LookupEngine(private val db: DictDbHelper) {
             matchedTerms = sorted,
             kanjiRows = kanjiRows,
             metaByExpr = meta,
+            tagDetails = db.tagDetails((sorted + grammarHits + tokens.flatMap { it.matches })
+                .map { it.row.dictId }.toSet()),
             reverseMatches = reverse,
             dictPriorities = dictPrio,
-            customCss = customCss,
+            dictionaryStyles = dictionaryStyles,
             sentenceTokens = tokens,
             grammarMatches = grammarHits,
             showSentenceOverview = isMultiTokenSentence

@@ -25,6 +25,10 @@ data class ImportProgress(
 
 class YomitanImporter(private val context: Context, private val dbHelper: DictDbHelper) {
 
+    private companion object {
+        val IMAGE_TYPES = setOf("png", "jpg", "jpeg", "webp", "gif", "svg", "avif", "bmp", "apng")
+    }
+
     fun importZip(uri: Uri, onProgress: (ImportProgress) -> Unit): String {
         // Check magic bytes: PK\x03\x04 => ZIP archive; otherwise try plain warodai.txt
         val isZip = context.contentResolver.openInputStream(uri)?.use { raw ->
@@ -45,6 +49,7 @@ class YomitanImporter(private val context: Context, private val dbHelper: DictDb
         var description = ""
         var stylesCss = ""
         var foundIndex = false
+        var root = ""
         var warodaiEntryName: String? = null
 
         context.contentResolver.openInputStream(uri)?.use { raw ->
@@ -60,6 +65,7 @@ class YomitanImporter(private val context: Context, private val dbHelper: DictDb
                             title = obj.get("title")?.asString ?: title
                             revision = obj.get("revision")?.asString ?: ""
                             description = obj.get("description")?.asString ?: ""
+                            root = entry.name.removeSuffix(base)
                             foundIndex = true
                         }
                         base == "styles.css" -> {
@@ -84,13 +90,13 @@ class YomitanImporter(private val context: Context, private val dbHelper: DictDb
                         }
                         entry = zis.nextEntry
                     }
-                    throw IllegalStateException("Не удалось прочитать $warodaiEntryName")
+                    throw IllegalStateException("Could not read $warodaiEntryName")
                 }
             } ?: throw IllegalStateException("Cannot open file")
         }
 
         if (!foundIndex) {
-            throw IllegalArgumentException("Файл не является словарём Yomitan (нет index.json) или warodai.txt")
+            throw IllegalArgumentException("Expected a Yomitan ZIP with index.json or warodai.txt")
         }
 
         val db = dbHelper.writableDatabase
@@ -133,6 +139,12 @@ class YomitanImporter(private val context: Context, private val dbHelper: DictDb
                             }
                             name.startsWith("tag_bank_") && name.endsWith(".json") -> {
                                 importTagBank(db, dictId, zis)
+                            }
+                            name.substringAfterLast('.').lowercase() in IMAGE_TYPES -> {
+                                val path = entry.name.removePrefix(root).removePrefix("./")
+                                val file = dbHelper.mediaFile(dictId, path)
+                                file.parentFile!!.mkdirs()
+                                file.outputStream().use { out -> zis.copyTo(out) }
                             }
                         }
                         entry = zis.nextEntry

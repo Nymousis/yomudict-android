@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">YomiDict</string>
-    <string name="popup_label">YomiDict</string>
+    <string name="app_name">yomudict</string>
+    <string name="popup_label">yomudict</string>
 </resources>

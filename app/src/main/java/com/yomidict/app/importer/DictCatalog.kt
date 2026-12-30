@@ -26,8 +26,8 @@ object DictCatalog {
             id = "warodai",
             title = "WARODAI",
             matchTitle = "WARODAI",
-            subtitle = "Большой японско-русский словарь (97 тыс. статей + фразы, с warodai.ru + зеркало)",
-            sizeLabel = "5.5 МБ",
+            subtitle = "Japanese–Russian dictionary with 97,000 entries and phrases",
+            sizeLabel = "5.5 MB",
             fileName = "warodai_txt.zip",
             urls = listOf(
                 "https://www.warodai.ru/download/warodai_txt.zip",
@@ -38,8 +38,8 @@ object DictCatalog {
             id = "jmdict_ru",
             title = "JMdict-RU",
             matchTitle = "JMdict-RU",
-            subtitle = "Полный современный словарь + примеры Tatoeba (219 тыс. статей)",
-            sizeLabel = "20.4 МБ",
+            subtitle = "Modern Japanese with Tatoeba examples (219,000 entries)",
+            sizeLabel = "20.4 MB",
             fileName = "jmdict_ru_full.zip",
             urls = listOf("$DICT_RELEASE_BASE/jmdict_ru_full.zip")
         ),
@@ -47,8 +47,8 @@ object DictCatalog {
             id = "kanjidic2_ru",
             title = "KANJIDIC2-RU",
             matchTitle = "KANJIDIC2-RU",
-            subtitle = "Словарь кандзи: чтения, значения, черты, ключи (13 тыс. иероглифов)",
-            sizeLabel = "0.3 МБ",
+            subtitle = "Словарь kanji: чтения, значения, черты, ключи (13 тыс. иероглифов)",
+            sizeLabel = "0.3 MB",
             fileName = "kanjidic2_ru.zip",
             urls = listOf("$DICT_RELEASE_BASE/kanjidic2_ru.zip")
         ),
@@ -56,8 +56,8 @@ object DictCatalog {
             id = "jmnedict_ru",
             title = "JMnedict-RU",
             matchTitle = "JMnedict-RU",
-            subtitle = "Имена, фамилии, топонимы, станции и организации (743 тыс. записей)",
-            sizeLabel = "22.4 МБ",
+            subtitle = "Personal names, places, stations and organizations (743,000 entries)",
+            sizeLabel = "22.4 MB",
             fileName = "jmnedict_ru.zip",
             urls = listOf("$DICT_RELEASE_BASE/jmnedict_ru.zip")
         )
