@@ -29,6 +29,8 @@
 
 ### 在 KOReader 中使用 Ydict
 
+如果你想读竖排日语 EPUB，可以使用支持日文竖排（縦書き）的 [KOReader Tategumi](https://github.com/m-tky/koreader-tategumi)。
+
 1. 解压插件 ZIP，把整个 `ydict.koplugin` 文件夹复制到 KOReader 数据目录下的 `plugins` 文件夹。Android 上常见的完整路径是 `/sdcard/koreader/plugins/ydict.koplugin`。
 2. 完全退出并重开 KOReader。长按选词，在选词操作菜单里点 **Ydict**。原有的 **Dictionary** 功能仍可使用。
 3. EPUB 等可重排文档支持自动传入原句和目标词位置。读不到可靠上下文时，只会传入选中的文字。[插件详情](integrations/koreader/README.md)
@@ -55,6 +57,8 @@
 3. Look up a word in yomudict to check that definitions are available.
 
 ### Use Ydict in KOReader
+
+For vertical Japanese EPUBs (tategaki), use the [KOReader Tategumi fork](https://github.com/m-tky/koreader-tategumi).
 
 1. Unzip the plugin and copy the entire `ydict.koplugin` folder into the `plugins` folder in your KOReader data directory. On Android, a common full path is `/sdcard/koreader/plugins/ydict.koplugin`.
 2. Fully quit and relaunch KOReader. Long-press to select a word, then tap **Ydict** in the selection menu. The existing **Dictionary** action remains available.
